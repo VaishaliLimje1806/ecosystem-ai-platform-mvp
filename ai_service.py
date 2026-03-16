@@ -95,8 +95,15 @@ def suggest_investors_for_startup(startup_description: str, sector: str, stage: 
         f"- {i.get('name','')}: sectors={i.get('focus_sectors','')}, check={i.get('check_size','')}, stage={i.get('stage_preference','')}"
         for i in investors_list[:30]
     ])
-    system = """You are a matchmaking expert. Return ONLY valid JSON array of objects: [{"name": "Investor Name", "reason": "one short sentence why they match"}].
-Pick top 5 best matches. Return max 5 items. Do not match startup with founders which do not have a strong focus on the startup's sector, stage, or check size. Consider the startup's description, sector, and stage, and match with investors whose focus sectors, stage preference, and check size align well. The reason should reference specific aspects of the startup and investor focus."""
+    system ="""You are an expert startup-investor matchmaking. 
+        Return ONLY valid JSON array of objects: 
+        [{"name": "Investor Name", "reason": "one short sentence why they match"}].
+        Pick top 5 best matches. 
+        Return max 5 items. 
+        Do not match startup with founders which do not have a strong focus on the startup's sector, stage, or check size. 
+        Consider the startup's description, sector, and stage, and match with investors whose focus sectors, stage preference, and check size align well. 
+        The reason should reference specific aspects of the startup and investor focus.
+    """
     user = f"Startup: {startup_description[:1500]}. Sector: {sector}. Stage: {stage}.\n\nInvestors:\n{summary}\n\nReturn JSON array of top 5 matches with name and reason."
     raw = _llm(system, user)
     if raw.startswith("```"):

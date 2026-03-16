@@ -112,24 +112,6 @@ events = db.list_events()
 past_analyses = db.list_pitch_analyses(50)
 activity = db.list_activity(25)
 
-# Investor heatmap: investor vs sector count
-if investors and startups:
-    rows = []
-    for inv in investors:
-        inv_sectors = (inv.get("focus_sectors") or "").split(",")
-        inv_sectors = [s.strip() for s in inv_sectors if s.strip()]
-        for st_obj in startups:
-            if st_obj.get("sector") and (
-                not inv_sectors or any(s.lower() in st_obj["sector"].lower() for s in inv_sectors)
-            ):
-                rows.append({"investor": inv["name"], "sector": st_obj["sector"]})
-    if rows:
-        heat_df = pd.DataFrame(rows)
-    else:
-        heat_df = pd.DataFrame(columns=["investor", "sector"])
-else:
-    heat_df = pd.DataFrame(columns=["investor", "sector"])
-
 col_hero, col_orbit, col_feed = st.columns([2.0, 1.4, 1.6])
 with col_hero:
     st.markdown(
@@ -180,12 +162,6 @@ with col_orbit:
     else:
         st.markdown('<div class="metric-label">Avg. pitch score</div>', unsafe_allow_html=True)
         st.markdown('<div class="metric-value">—</div>', unsafe_allow_html=True)
-    if not heat_df.empty:
-        st.markdown("---")
-        st.markdown('<div class="metric-label">Investor heatmap</div>', unsafe_allow_html=True)
-        pivot = heat_df.groupby(["investor", "sector"]).size().reset_index(name="matches")
-        heat = pivot.pivot(index="investor", columns="sector", values="matches").fillna(0)
-        st.dataframe(heat, use_container_width=True)
     st.markdown("</div>", unsafe_allow_html=True)
 
 with col_feed:
@@ -248,7 +224,7 @@ with tab1:
     startups = db.list_startups()
     if startups:
         df = pd.DataFrame(startups)
-        st.dataframe(df[["id", "name", "stage", "sector", "created_at"]], use_container_width=True, hide_index=True)
+        st.dataframe(df[["name", "stage", "sector", "website"]], use_container_width=True, hide_index=True)
     else:
         st.info("No startups yet. Add one below.")
     with st.expander("Add / Edit / Delete startup"):
@@ -256,14 +232,16 @@ with tab1:
         STAGES = ["Pre-seed", "Seed", "Series A", "Series B+", "Bootstrap"]
         SECTORS = ["Fintech", "Healthtech", "SaaS", "Consumer", "Climate", "Deep Tech", "Other"]
         if action == "Add new":
-            with st.form("add_startup"):
+            with st.form("add_startup", clear_on_submit=True):
                 name = st.text_input("Name", key="s_name")
                 description = st.text_area("Description", key="s_desc")
                 stage = st.selectbox("Stage", STAGES, index=0, key="s_stage")
                 sector = st.selectbox("Sector", SECTORS, index=len(SECTORS) - 1, key="s_sector")
                 website = st.text_input("Website", key="s_web")
                 if st.form_submit_button("Save"):
-                    if name:
+                    if not name.strip():
+                        st.error("Name is required.")
+                    else:
                         new_id = db.add_startup(name, description or "", stage or "", sector or "", website or "")
                         db.log_activity(
                             "startup_created",
@@ -271,43 +249,64 @@ with tab1:
                             name,
                             f"Stage {stage}, sector {sector}",
                         )
-                        # clear fields before rerun for nicer UX
-                        for k in ("s_name", "s_desc", "s_web"):
-                            if k in st.session_state:
-                                st.session_state[k] = ""
                         st.success("Added.")
                         st.rerun()
         elif action == "Edit":
-            ids = [s["id"] for s in startups]
-            pk = st.selectbox("Select startup", ids, format_func=lambda x: next((s["name"] for s in startups if s["id"] == x), str(x)))
-            if pk:
-                s = db.get_startup(pk)
-                with st.form("edit_startup"):
-                    name = st.text_input("Name", value=s["name"], key="es_name")
-                    description = st.text_area("Description", value=s["description"] or "", key="es_desc")
-                    stage = st.selectbox(
-                        "Stage",
-                        STAGES,
-                        index=STAGES.index(s["stage"]) if s.get("stage") in STAGES else 0,
-                        key="es_stage",
-                    )
-                    sector = st.selectbox(
-                        "Sector",
-                        SECTORS,
-                        index=SECTORS.index(s["sector"]) if s.get("sector") in SECTORS else len(SECTORS) - 1,
-                        key="es_sector",
-                    )
-                    website = st.text_input("Website", value=s["website"] or "", key="es_web")
-                    if st.form_submit_button("Update"):
-                        db.update_startup(pk, name, description, stage, sector, website)
-                        db.log_activity(
-                            "startup_updated",
-                            "startup",
-                            name,
-                            f"Stage {stage}, sector {sector}",
-                        )
-                        st.success("Updated.")
+            if not startups:
+                st.info("No startups to edit.")
+            else:
+                ids = [s["id"] for s in startups]
+                pk = st.selectbox(
+                    "Select startup",
+                    ids,
+                    key="edit_startup_pk",
+                    format_func=lambda x: next((s["name"] for s in startups if s["id"] == x), str(x)),
+                )
+                if pk:
+                    last = st.session_state.get("edit_startup_last_pk")
+                    if pk != last:
+                        s = db.get_startup(pk)
+                        st.session_state["es_name"] = s["name"] if s else ""
+                        st.session_state["es_desc"] = (s.get("description") or "") if s else ""
+                        st.session_state["es_stage"] = s.get("stage") if s else STAGES[0]
+                        st.session_state["es_sector"] = s.get("sector") if s else SECTORS[-1]
+                        st.session_state["es_web"] = s.get("website") if s else ""
+                        st.session_state["edit_startup_last_pk"] = pk
                         st.rerun()
+
+                    with st.form("edit_startup"):
+                        name = st.text_input("Name", key="es_name")
+                        description = st.text_area("Description", key="es_desc")
+                        stage = st.selectbox(
+                            "Stage",
+                            STAGES,
+                            index=STAGES.index(st.session_state.get("es_stage"))
+                            if st.session_state.get("es_stage") in STAGES
+                            else 0,
+                            key="es_stage",
+                        )
+                        sector = st.selectbox(
+                            "Sector",
+                            SECTORS,
+                            index=SECTORS.index(st.session_state.get("es_sector"))
+                            if st.session_state.get("es_sector") in SECTORS
+                            else len(SECTORS) - 1,
+                            key="es_sector",
+                        )
+                        website = st.text_input("Website", key="es_web")
+                        if st.form_submit_button("Update"):
+                            if not name.strip():
+                                st.error("Name is required.")
+                            else:
+                                db.update_startup(pk, name, description, stage, sector, website)
+                                db.log_activity(
+                                    "startup_updated",
+                                    "startup",
+                                    name,
+                                    f"Stage {stage}, sector {sector}",
+                                )
+                                st.success("Updated.")
+                                st.rerun()
         else:
             ids = [s["id"] for s in startups]
             pk = st.selectbox("Select to delete", ids, format_func=lambda x: next((s["name"] for s in startups if s["id"] == x), str(x)), key="del_s")
@@ -326,7 +325,11 @@ with tab2:
     investors = db.list_investors()
     if investors:
         df = pd.DataFrame(investors)
-        st.dataframe(df[["id", "name", "focus_sectors", "check_size", "stage_preference", "created_at"]], use_container_width=True, hide_index=True)
+        st.dataframe(
+            df[["name", "focus_sectors", "check_size", "stage_preference", "contact"]],
+            use_container_width=True,
+            hide_index=True,
+        )
     else:
         st.info("No investors yet. Add one below.")
     with st.expander("Add / Edit / Delete investor"):
@@ -335,14 +338,16 @@ with tab2:
         SECTORS = ["Fintech", "Healthtech", "SaaS", "Consumer", "Climate", "Deep Tech", "Other"]
         CHECK_RANGES = ["< $100k", "$100k–$500k", "$500k–$1M", "$1M–$5M", "$5M+"]
         if action == "Add new":
-            with st.form("add_inv"):
+            with st.form("add_inv", clear_on_submit=True):
                 name = st.text_input("Name", key="i_name")
                 focus_multi = st.multiselect("Focus sectors", SECTORS, key="i_focus_multi")
                 check = st.selectbox("Check size range", CHECK_RANGES, index=1, key="i_check")
                 stage_pref = st.selectbox("Stage preference", STAGES, index=1, key="i_stage")
                 contact = st.text_input("Contact", key="i_contact")
                 if st.form_submit_button("Save"):
-                    if name:
+                    if not name.strip():
+                        st.error("Name is required.")
+                    else:
                         focus = ", ".join(focus_multi)
                         db.add_investor(name, focus or "", check or "", stage_pref or "", contact or "")
                         db.log_activity(
@@ -351,46 +356,67 @@ with tab2:
                             name,
                             f"Sectors {focus}, check {check}",
                         )
-                        for k in ("i_name", "i_contact", "i_focus_multi"):
-                            if k in st.session_state:
-                                st.session_state[k] = "" if k != "i_focus_multi" else []
                         st.success("Added.")
                         st.rerun()
         elif action == "Edit":
-            ids = [i["id"] for i in investors]
-            pk = st.selectbox("Select investor", ids, format_func=lambda x: next((i["name"] for i in investors if i["id"] == x), str(x)), key="inv_sel")
-            if pk:
-                i = db.get_investor(pk)
-                if i:
-                    with st.form("edit_inv"):
-                        name = st.text_input("Name", value=i["name"], key="ei_name")
-                        existing_focus = (i.get("focus_sectors") or "").split(",")
+            if not investors:
+                st.info("No investors to edit.")
+            else:
+                ids = [i["id"] for i in investors]
+                pk = st.selectbox(
+                    "Select investor",
+                    ids,
+                    key="edit_investor_pk",
+                    format_func=lambda x: next((i["name"] for i in investors if i["id"] == x), str(x)),
+                )
+                if pk:
+                    last = st.session_state.get("edit_investor_last_pk")
+                    if pk != last:
+                        i = db.get_investor(pk)
+                        st.session_state["ei_name"] = i["name"] if i else ""
+                        existing_focus = (i.get("focus_sectors") or "").split(",") if i else []
                         existing_focus = [s.strip() for s in existing_focus if s.strip()]
-                        focus_multi = st.multiselect("Focus sectors", SECTORS, default=existing_focus, key="ei_focus_multi")
+                        st.session_state["ei_focus_multi"] = existing_focus
+                        st.session_state["ei_check"] = i.get("check_size") if i else CHECK_RANGES[1]
+                        st.session_state["ei_stage"] = i.get("stage_preference") if i else STAGES[1]
+                        st.session_state["ei_contact"] = i.get("contact") if i else ""
+                        st.session_state["edit_investor_last_pk"] = pk
+                        st.rerun()
+
+                    with st.form("edit_inv"):
+                        name = st.text_input("Name", key="ei_name")
+                        focus_multi = st.multiselect("Focus sectors", SECTORS, key="ei_focus_multi")
                         check = st.selectbox(
                             "Check size range",
                             CHECK_RANGES,
-                            index=CHECK_RANGES.index(i.get("check_size")) if i.get("check_size") in CHECK_RANGES else 1,
+                            index=CHECK_RANGES.index(st.session_state.get("ei_check"))
+                            if st.session_state.get("ei_check") in CHECK_RANGES
+                            else 1,
                             key="ei_check",
                         )
                         stage_pref = st.selectbox(
                             "Stage preference",
                             STAGES,
-                            index=STAGES.index(i.get("stage_preference")) if i.get("stage_preference") in STAGES else 1,
+                            index=STAGES.index(st.session_state.get("ei_stage"))
+                            if st.session_state.get("ei_stage") in STAGES
+                            else 1,
                             key="ei_stage",
                         )
-                        contact = st.text_input("Contact", value=i.get("contact") or "", key="ei_contact")
+                        contact = st.text_input("Contact", key="ei_contact")
                         if st.form_submit_button("Update"):
-                            focus = ", ".join(focus_multi)
-                            db.update_investor(pk, name, focus, check, stage_pref, contact)
-                            db.log_activity(
-                                "investor_updated",
-                                "investor",
-                                name,
-                                f"Sectors {focus}, check {check}",
-                            )
-                            st.success("Updated.")
-                            st.rerun()
+                            if not name.strip():
+                                st.error("Name is required.")
+                            else:
+                                focus = ", ".join(focus_multi)
+                                db.update_investor(pk, name, focus, check, stage_pref, contact)
+                                db.log_activity(
+                                    "investor_updated",
+                                    "investor",
+                                    name,
+                                    f"Sectors {focus}, check {check}",
+                                )
+                                st.success("Updated.")
+                                st.rerun()
         else:
             ids = [i["id"] for i in investors]
             pk = st.selectbox("Select to delete", ids, format_func=lambda x: next((i["name"] for i in investors if i["id"] == x), str(x)), key="del_i")
@@ -409,13 +435,17 @@ with tab3:
     events = db.list_events()
     if events:
         df_events = pd.DataFrame(events)
-        st.dataframe(df_events, use_container_width=True, hide_index=True)
+        st.dataframe(
+            df_events[["title", "event_date", "event_type", "description"]],
+            use_container_width=True,
+            hide_index=True,
+        )
     else:
         st.info("No events yet.")
     with st.expander("Add / Edit / Delete event"):
         action = st.radio("Action", ["Add new", "Edit", "Delete"], horizontal=True, key="ev_action")
         if action == "Add new":
-            with st.form("add_event"):
+            with st.form("add_event", clear_on_submit=True):
                 title = st.text_input("Title", key="ev_title")
                 event_date = st.date_input("Date", key="ev_date")
                 event_type = st.text_input("Type", placeholder="e.g. Demo Day", key="ev_type")
@@ -432,41 +462,50 @@ with tab3:
                             title,
                             f"{event_type or ''} on {date_str or 'unscheduled'}",
                         )
-                        # Clear fields
-                        for k in ("ev_title", "ev_date", "ev_type", "ev_desc"):
-                            if k in st.session_state:
-                                st.session_state[k] = "" if k != "ev_date" else datetime.date.today()
                         st.success("Added.")
                         st.rerun()
         elif action == "Edit" and events:
             ids = [e["id"] for e in events]
             pk = st.selectbox("Select event", ids, format_func=lambda x: next((e["title"] for e in events if e["id"] == x), str(x)), key="ev_sel")
             if pk:
-                e = next((x for x in events if x["id"] == pk), None)
-                if e:
-                    with st.form("edit_event"):
-                        title = st.text_input("Title", value=e["title"], key="ee_title")
-                        try:
-                            existing_date = datetime.datetime.strptime(e.get("event_date") or "", "%Y-%m-%d").date()
-                        except Exception:
-                            existing_date = datetime.date.today()
-                        event_date = st.date_input("Date", value=existing_date, key="ee_date")
-                        event_type = st.text_input("Type", value=e.get("event_type") or "", key="ee_type")
-                        description = st.text_area("Description", value=e.get("description") or "", key="ee_desc")
-                        if st.form_submit_button("Update"):
-                            if not title.strip():
-                                st.error("Title is required.")
-                            else:
-                                date_str = event_date.isoformat() if isinstance(event_date, datetime.date) else str(event_date)
-                                db.update_event(pk, title, date_str, event_type, description)
-                                db.log_activity(
-                                    "event_updated",
-                                    "event",
-                                    title,
-                                    f"{event_type or ''} on {date_str or 'unscheduled'}",
-                                )
-                                st.success("Updated.")
-                                st.rerun()
+                last = st.session_state.get("edit_event_last_pk")
+                if pk != last:
+                    e = next((x for x in events if x["id"] == pk), None)
+                    st.session_state["ee_title"] = e.get("title") if e else ""
+                    try:
+                        st.session_state["ee_date"] = datetime.datetime.strptime(
+                            e.get("event_date") or "", "%Y-%m-%d"
+                        ).date()
+                    except Exception:
+                        st.session_state["ee_date"] = datetime.date.today()
+                    st.session_state["ee_type"] = e.get("event_type") if e else ""
+                    st.session_state["ee_desc"] = e.get("description") if e else ""
+                    st.session_state["edit_event_last_pk"] = pk
+                    st.rerun()
+
+                with st.form("edit_event"):
+                    title = st.text_input("Title", key="ee_title")
+                    event_date = st.date_input("Date", key="ee_date")
+                    event_type = st.text_input("Type", key="ee_type")
+                    description = st.text_area("Description", key="ee_desc")
+                    if st.form_submit_button("Update"):
+                        if not title.strip():
+                            st.error("Title is required.")
+                        else:
+                            date_str = (
+                                event_date.isoformat()
+                                if isinstance(event_date, datetime.date)
+                                else str(event_date)
+                            )
+                            db.update_event(pk, title, date_str, event_type, description)
+                            db.log_activity(
+                                "event_updated",
+                                "event",
+                                title,
+                                f"{event_type or ''} on {date_str or 'unscheduled'}",
+                            )
+                            st.success("Updated.")
+                            st.rerun()
         elif action == "Delete" and events:
             ids = [e["id"] for e in events]
             pk = st.selectbox("Select to delete", ids, format_func=lambda x: next((e["title"] for e in events if e["id"] == x), str(x)), key="del_ev")
@@ -594,7 +633,7 @@ with tab5:
     st.subheader("Past analyses")
     past = db.list_pitch_analyses(15)
     if past:
-        st.dataframe(pd.DataFrame(past)[["startup_name", "overall_score", "created_at"]], use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(past)[["startup_name", "overall_score"]], use_container_width=True, hide_index=True)
     else:
         st.caption("No analyses yet.")
 
