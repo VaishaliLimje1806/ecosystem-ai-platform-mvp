@@ -50,14 +50,14 @@ if %errorlevel% equ 0 (
     )
 )
 
-REM Set remote (replace with your repo URL)
-set REPO_URL=https://github.com/YOUR_GITHUB_USERNAME/YOUR_REPO_NAME.git
+REM Set remote for new repo (replace with your repo URL)
+set REPO_URL=https://github.com/VaishaliLimje1806/ecosystem-ai-platform-mvp
 git remote add origin %REPO_URL% 2>nul
 if %errorlevel% neq 0 (
     git remote set-url origin %REPO_URL% 2>nul
 )
 
-REM Push
+REM Push to main branch
 git push -u origin main
 if %errorlevel% neq 0 (
     echo Error pushing. Check your credentials and repo URL.
